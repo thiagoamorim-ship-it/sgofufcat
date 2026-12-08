@@ -29,6 +29,7 @@ const supabaseAdmin = createClient(
 );
 
 type CriarUsuarioBody = {
+  senha?: string;
   nome?: string;
   email?: string;
   perfil?: 'administrador' | 'usuario';
@@ -159,26 +160,26 @@ async function criarUsuario(
     });
   }
 
-  const {
-    data: novoUsuario,
-    error: createError,
-  } =
-    await supabaseAdmin.auth.admin.inviteUserByEmail(
+  const senha = typeof body.senha === 'string' ? body.senha : '';
+  if (senha.length < 6) {
+    return res.status(400).json({ error: 'Informe uma senha com pelo menos 6 caracteres.' });
+  }
+
+  const { data: novoUsuario, error: createError } =
+    await supabaseAdmin.auth.admin.createUser({
       email,
-      {
-        data: {
-          nome,
-        },
-        redirectTo:
-          `${req.headers['x-forwarded-proto'] || 'https'}://${req.headers.host}/redefinir-senha`,
-      },
-    );
+      password: senha,
+      email_confirm: true,
+      user_metadata: { nome },
+    });
 
   if (createError) {
     const mensagem =
       createError.message?.toLowerCase() ?? '';
 
     if (
+      createError.code === 'email_exists' ||
+      createError.code === 'user_already_exists' ||
       mensagem.includes(
         'already been registered',
       ) ||
@@ -198,8 +199,9 @@ async function criarUsuario(
     );
 
     return res.status(400).json({
-      error:
-        'Não foi possível criar o usuário.',
+      error: createError.code === 'weak_password'
+        ? 'A senha não atende aos requisitos do Supabase.'
+        : 'Não foi possível criar o usuário.',
     });
   }
 
@@ -214,13 +216,13 @@ async function criarUsuario(
     error: updateProfileError,
   } = await supabaseAdmin
     .from('profiles')
-    .update({
+    .upsert({
+      id: novoUsuario.user.id,
       nome,
       email,
       perfil,
       ativo: true,
-    })
-    .eq('id', novoUsuario.user.id);
+    }, { onConflict: 'id' });
 
   if (updateProfileError) {
     console.error(
@@ -441,3 +443,4 @@ export default async function handler(
     });
   }
 }
+
